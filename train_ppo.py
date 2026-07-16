@@ -21,6 +21,7 @@ def main():
         "MlpPolicy",
         env,
         learning_rate=lambda progress_remaining: progress_remaining * 3e-4,
+        seed=42,
         verbose=1,
         tensorboard_log="./ppo_goal_reach_tensorboard/",
     )
