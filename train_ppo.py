@@ -20,11 +20,12 @@ def main():
     model = PPO(
         "MlpPolicy",
         env,
+        learning_rate=lambda progress_remaining: progress_remaining * 3e-4,
         verbose=1,
         tensorboard_log="./ppo_goal_reach_tensorboard/",
     )
 
-    TOTAL_TIMESTEPS = 100_000
+    TOTAL_TIMESTEPS = 1_000_000
     model.learn(total_timesteps=TOTAL_TIMESTEPS, progress_bar=True)
 
     model.save("ppo_goal_reach_obstacle")

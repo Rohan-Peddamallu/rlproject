@@ -15,12 +15,12 @@ from stable_baselines3 import PPO
 import goal_reach_env  # noqa: F401  (registers "gymnasium_env/GoalReachObstacle-v0")
 
 MODEL_PATH = "ppo_goal_reach_obstacle"
-N_EPISODES = 5
+N_EPISODES = 20
 STEP_PAUSE = 0.03  # seconds, slows down rendering so it's watchable
 
 SAVE_SCREENSHOT = "watch_agent_screenshot.png"  # set to None to skip
 SAVE_GIF = "watch_agent.gif"  # set to None to skip
-GIF_EPISODES = 1  # how many (leading) episodes to include in the gif
+GIF_EPISODES = 20  # how many (leading) episodes to include in the gif
 
 
 def _capture_frame(env):

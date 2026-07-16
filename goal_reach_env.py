@@ -14,6 +14,7 @@ class GoalReachObstacleEnv(gym.Env):
         size: float = 5.0,
         dt: float = 0.1,
         max_speed: float = 1.0,
+        max_yaw_rate: float = np.pi,
         goal_radius: float = 0.2,
         obstacle_pos=(2.5, 2.5),
         obstacle_radius: float = 0.5,
@@ -24,27 +25,38 @@ class GoalReachObstacleEnv(gym.Env):
         self.size = size
         self.dt = dt
         self.max_speed = max_speed
+        self.max_yaw_rate = max_yaw_rate
         self.goal_radius = goal_radius
         self.obstacle_pos = np.array(obstacle_pos, dtype=np.float32)
         self.obstacle_radius = obstacle_radius
         self.max_episode_steps = max_episode_steps
         self.render_mode = render_mode
 
+        # action: (forward_speed, yaw_rate) instead of raw (vx, vy)
         self.action_space = spaces.Box(
-            low=-max_speed, high=max_speed, shape=(2,), dtype=np.float32
+            low=np.array([-max_speed, -max_yaw_rate], dtype=np.float32),
+            high=np.array([max_speed, max_yaw_rate], dtype=np.float32),
+            dtype=np.float32,
         )
+        # obs: [agent_x, agent_y, sin(heading), cos(heading), goal_x, goal_y]
         self.observation_space = spaces.Box(
-            low=0.0, high=size, shape=(4,), dtype=np.float32
+            low=np.array([0.0, 0.0, -1.0, -1.0, 0.0, 0.0], dtype=np.float32),
+            high=np.array([size, size, 1.0, 1.0, size, size], dtype=np.float32),
+            dtype=np.float32,
         )
 
         self._agent_pos = np.zeros(2, dtype=np.float32)
+        self._agent_heading = 0.0
         self._goal_pos = np.zeros(2, dtype=np.float32)
         self._step_count = 0
         self._fig = None
         self._ax = None
 
     def _get_obs(self):
-        return np.concatenate([self._agent_pos, self._goal_pos]).astype(np.float32)
+        heading_vec = np.array(
+            [np.sin(self._agent_heading), np.cos(self._agent_heading)], dtype=np.float32
+        )
+        return np.concatenate([self._agent_pos, heading_vec, self._goal_pos]).astype(np.float32)
 
     def _get_info(self):
         return {
@@ -65,12 +77,28 @@ class GoalReachObstacleEnv(gym.Env):
         super().reset(seed=seed)
         self._step_count = 0
         self._agent_pos = self._sample_free_point()
+        self._agent_heading = float(self.np_random.uniform(-np.pi, np.pi))
         self._goal_pos = self._sample_free_point()
         return self._get_obs(), self._get_info()
 
     def step(self, action):
-        action = np.clip(np.asarray(action, dtype=np.float32), -self.max_speed, self.max_speed)
-        self._agent_pos = self._agent_pos + action * self.dt
+        action = np.clip(
+            np.asarray(action, dtype=np.float32),
+            self.action_space.low,
+            self.action_space.high,
+        )
+        forward_speed, yaw_rate = float(action[0]), float(action[1])
+
+        self._agent_heading = float(
+            np.arctan2(
+                np.sin(self._agent_heading + yaw_rate * self.dt),
+                np.cos(self._agent_heading + yaw_rate * self.dt),
+            )
+        )
+        heading_dir = np.array(
+            [np.cos(self._agent_heading), np.sin(self._agent_heading)], dtype=np.float32
+        )
+        self._agent_pos = self._agent_pos + forward_speed * heading_dir * self.dt
         self._agent_pos = np.clip(self._agent_pos, 0.0, self.size)
         self._step_count += 1
 
@@ -118,6 +146,17 @@ class GoalReachObstacleEnv(gym.Env):
         self._ax.add_patch(obstacle_circle)
         self._ax.add_patch(goal_circle)
         self._ax.plot(*self._agent_pos, "bo", markersize=10)
+        arrow_len = 0.4
+        self._ax.arrow(
+            self._agent_pos[0],
+            self._agent_pos[1],
+            arrow_len * np.cos(self._agent_heading),
+            arrow_len * np.sin(self._agent_heading),
+            head_width=0.15,
+            head_length=0.15,
+            fc="blue",
+            ec="blue",
+        )
 
         self._fig.canvas.draw()
         self._fig.canvas.flush_events()
