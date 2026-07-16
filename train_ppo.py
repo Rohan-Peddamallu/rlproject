@@ -3,7 +3,7 @@ from stable_baselines3 import PPO
 from stable_baselines3.common.env_checker import check_env
 from stable_baselines3.common.monitor import Monitor
 
-import goal_reach_env  
+import goal_reach_env
 
 
 def make_env(render_mode=None):
