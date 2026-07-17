@@ -2,3 +2,12 @@ venv/
 __pycache__/
 *.pyc
 .claude/
+
+# training / eval artifacts
+*.log
+*.png
+ppo_goal_reach_tensorboard/
+
+# experiment model snapshots (keep only the main ppo_goal_reach_obstacle.zip)
+ppo_goal_reach_displacement.zip
+ppo_goal_reach_distance.zip

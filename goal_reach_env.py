@@ -19,9 +19,28 @@ class GoalReachObstacleEnv(gym.Env):
         obstacle_pos=(2.5, 2.5),
         obstacle_radius: float = 0.5,
         max_episode_steps: int = 200,
+        reward_mode: str = "displacement",
+        progress_coeff: float = 2.0,
+        time_penalty: float = 0.01,
         render_mode: Optional[str] = None,
     ):
         super().__init__()
+        assert reward_mode in ("displacement", "distance")
+        # In displacement mode the per-step progress reward is
+        # progress_coeff * (prev_dist - dist), capped at
+        # progress_coeff * max_speed * dt when moving straight at full speed.
+        # If that cap does not exceed time_penalty, every non-terminal step is
+        # <= 0 and there is no positive learning signal, so PPO cannot learn.
+        if reward_mode == "displacement":
+            assert progress_coeff * max_speed * dt > time_penalty, (
+                f"displacement mode is unlearnable: max per-step progress reward "
+                f"progress_coeff*max_speed*dt={progress_coeff * max_speed * dt:.4g} "
+                f"<= time_penalty={time_penalty:.4g}; every step would be <= 0. "
+                f"Increase progress_coeff (or max_speed/dt), or lower time_penalty."
+            )
+        self.reward_mode = reward_mode
+        self.progress_coeff = progress_coeff
+        self.time_penalty = time_penalty
         self.size = size
         self.dt = dt
         self.max_speed = max_speed
@@ -38,25 +57,53 @@ class GoalReachObstacleEnv(gym.Env):
             high=np.array([max_speed, max_yaw_rate], dtype=np.float32),
             dtype=np.float32,
         )
-        # obs: [agent_x, agent_y, sin(heading), cos(heading), goal_x, goal_y]
+        # Body-frame observation. Everything the unicycle controller needs is
+        # expressed relative to the agent's current heading, which is far easier
+        # to learn from than absolute coordinates:
+        #   [agent_x/size, agent_y/size,
+        #    dist_to_goal/max_dist, sin(bearing_goal), cos(bearing_goal),
+        #    dist_to_obstacle/max_dist, sin(bearing_obstacle), cos(bearing_obstacle)]
+        # where bearing_* is the angle to the target measured from the heading.
+        self._max_dist = float(np.sqrt(2.0) * size)
         self.observation_space = spaces.Box(
-            low=np.array([0.0, 0.0, -1.0, -1.0, 0.0, 0.0], dtype=np.float32),
-            high=np.array([size, size, 1.0, 1.0, size, size], dtype=np.float32),
+            low=np.array([0.0, 0.0, 0.0, -1.0, -1.0, 0.0, -1.0, -1.0], dtype=np.float32),
+            high=np.array([1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0], dtype=np.float32),
             dtype=np.float32,
         )
 
         self._agent_pos = np.zeros(2, dtype=np.float32)
         self._agent_heading = 0.0
         self._goal_pos = np.zeros(2, dtype=np.float32)
+        self._prev_dist_to_goal = 0.0
         self._step_count = 0
         self._fig = None
         self._ax = None
 
+    def _bearing_to(self, target):
+        """sin/cos of the angle from the agent's heading to `target`."""
+        delta = target - self._agent_pos
+        angle_to_target = np.arctan2(delta[1], delta[0])
+        bearing = angle_to_target - self._agent_heading
+        return np.sin(bearing), np.cos(bearing)
+
     def _get_obs(self):
-        heading_vec = np.array(
-            [np.sin(self._agent_heading), np.cos(self._agent_heading)], dtype=np.float32
+        dist_goal = float(np.linalg.norm(self._agent_pos - self._goal_pos))
+        dist_obs = float(np.linalg.norm(self._agent_pos - self.obstacle_pos))
+        sin_g, cos_g = self._bearing_to(self._goal_pos)
+        sin_o, cos_o = self._bearing_to(self.obstacle_pos)
+        return np.array(
+            [
+                self._agent_pos[0] / self.size,
+                self._agent_pos[1] / self.size,
+                dist_goal / self._max_dist,
+                sin_g,
+                cos_g,
+                dist_obs / self._max_dist,
+                sin_o,
+                cos_o,
+            ],
+            dtype=np.float32,
         )
-        return np.concatenate([self._agent_pos, heading_vec, self._goal_pos]).astype(np.float32)
 
     def _get_info(self):
         return {
@@ -79,6 +126,7 @@ class GoalReachObstacleEnv(gym.Env):
         self._agent_pos = self._sample_free_point()
         self._agent_heading = float(self.np_random.uniform(-np.pi, np.pi))
         self._goal_pos = self._sample_free_point()
+        self._prev_dist_to_goal = float(np.linalg.norm(self._agent_pos - self._goal_pos))
         return self._get_obs(), self._get_info()
 
     def step(self, action):
@@ -113,8 +161,15 @@ class GoalReachObstacleEnv(gym.Env):
             reward = 10.0
         elif collided:
             reward = -10.0
+        elif self.reward_mode == "displacement":
+            reward = (
+                self.progress_coeff * (self._prev_dist_to_goal - dist_to_goal)
+                - self.time_penalty
+            )
         else:
-            reward = -0.1 * dist_to_goal - 0.01
+            reward = -0.1 * dist_to_goal - self.time_penalty
+
+        self._prev_dist_to_goal = dist_to_goal
 
         observation = self._get_obs()
         info = self._get_info()
